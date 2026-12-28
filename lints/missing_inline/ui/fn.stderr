@@ -1,0 +1,87 @@
+warning: missing `#[inline]` attribute on function
+  --> $DIR/main.rs:8:1
+   |
+LL | fn free_fn_missing() {}
+   | ^
+   |
+   = note: `#[warn(missing_inline)]` on by default
+help: add `#[inline]`
+   |
+LL + #[inline]
+LL | fn free_fn_missing() {}
+   |
+
+warning: missing `#[inline]` attribute on function
+  --> $DIR/main.rs:10:1
+   |
+LL | async fn free_async_fn_missing() {}
+   | ^
+   |
+help: add `#[inline]`
+   |
+LL + #[inline]
+LL | async fn free_async_fn_missing() {}
+   |
+
+warning: missing `#[inline]` attribute on function
+  --> $DIR/main.rs:28:5
+   |
+LL |     fn inherent_assoc_fn_missing() {}
+   |     ^
+   |
+help: add `#[inline]`
+   |
+LL ~     #[inline]
+LL ~     fn inherent_assoc_fn_missing() {}
+   |
+
+warning: missing `#[inline]` attribute on function
+  --> $DIR/main.rs:30:5
+   |
+LL |     fn inherent_method_missing(&self) {}
+   |     ^
+   |
+help: add `#[inline]`
+   |
+LL ~     #[inline]
+LL ~     fn inherent_method_missing(&self) {}
+   |
+
+warning: missing `#[inline]` attribute on function
+  --> $DIR/main.rs:32:5
+   |
+LL |     async fn inherent_async_method_missing(&self) {}
+   |     ^
+   |
+help: add `#[inline]`
+   |
+LL ~     #[inline]
+LL ~     async fn inherent_async_method_missing(&self) {}
+   |
+
+warning: missing `#[inline]` attribute on function
+  --> $DIR/main.rs:45:5
+   |
+LL |     fn trait_default_fn_missing() {}
+   |     ^
+   |
+help: add `#[inline]`
+   |
+LL ~     #[inline]
+LL ~     fn trait_default_fn_missing() {}
+   |
+
+warning: missing `#[inline]` attribute on function
+  --> $DIR/main.rs:56:5
+   |
+LL |     fn trait_default_fn_missing() {}
+   |     ^
+   |
+help: add `#[inline]`
+   |
+LL ~     #[inline]
+LL ~     fn trait_default_fn_missing() {}
+   |
+
+warning: 7 warnings emitted
+

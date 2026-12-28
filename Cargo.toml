@@ -1,0 +1,20 @@
+[workspace.package]
+version = "0.1.0"
+authors = ["Roman Lebedev <lebedev.ri@gmail.com>"]
+edition = "2024"
+rust-version = "1.101"
+repository = "https://github.com/darktable-org/lints.rs"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+resolver = "3"
+members = [
+    "cdylib",
+    "lints/missing_inline",
+]
+
+[workspace.dependencies]
+clippy_utils = { git = "https://github.com/rust-lang/rust-clippy", rev = "2dd71153b54873bce06a89b65653f346fb528d13" }
+dylint_linting = { version = "6.0" }
+dylint_testing = { version = "6.0" }

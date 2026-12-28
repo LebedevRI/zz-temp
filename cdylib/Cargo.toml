@@ -1,0 +1,21 @@
+[package]
+name = "lints"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+path = "src.rs"
+test = false
+
+[dependencies]
+missing_inline = { path = "../lints/missing_inline", features = ["rlib"] }
+dylint_linting = { workspace = true }
+
+[package.metadata.rust-analyzer]
+rustc_private = true
