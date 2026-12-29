@@ -156,7 +156,7 @@ jobs:
           rustup component add clippy
           rustup default $(rustup show active-toolchain | awk '{print $1}')
       - name: Install rust tools
-        timeout-minutes: 2
+        timeout-minutes: 3
         run: |
           set -xe
           . "$HOME/.cargo/env"
