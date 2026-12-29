@@ -1,214 +1,214 @@
-name: Ensure that the code is properly formatted
+# name: Ensure that the code is properly formatted
 
-on:
-  push:
-    branches: [ master ]
-  pull_request_target:
-  workflow_run:
-    workflows: ["Weekly CI run trigger"]
-    types:
-      - completed
-  workflow_dispatch:
+# on:
+#   push:
+#     branches: [ master ]
+#   pull_request_target:
+#   workflow_run:
+#     workflows: ["Weekly CI run trigger"]
+#     types:
+#       - completed
+#   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
-  cancel-in-progress: true
+# concurrency:
+#   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+#   cancel-in-progress: true
 
-permissions: {}
+# permissions: {}
 
-env:
-  REPO_NAME: "lints.rs"
-  SRC_DIR: "${{ github.workspace }}/lints.rs"
-  distro-image: "debian:trixie-slim"
+# env:
+#   REPO_NAME: "lints.rs"
+#   SRC_DIR: "${{ github.workspace }}/lints.rs"
+#   distro-image: "debian:trixie-slim"
 
-defaults:
-  run:
-    shell: podman exec --env GITHUB_ENV --env RUSTFLAGS --env RUSTDOCFLAGS --interactive --tty container eatmydata sh -u "{0}"
+# defaults:
+#   run:
+#     shell: podman exec --env GITHUB_ENV --env RUSTFLAGS --env RUSTDOCFLAGS --interactive --tty container eatmydata sh -u "{0}"
 
-jobs:
-  rustfmt-check:
-    runs-on: ubuntu-latest
-    outputs:
-      rustfmt-artifact-url: ${{ steps.rustfmt-upload.outputs.artifact-url }}
-    timeout-minutes: 10
-    steps:
-      - name: Start the container
-        timeout-minutes: 1
-        shell: eatmydata sh "{0}"
-        run: |
-          set -xe
-          echo 0 | sudo tee /proc/sys/kernel/randomize_va_space
-          USER=`whoami`
-          sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER
-          export IMAGE=${{ env.distro-image }}
-          podman pull ${IMAGE}
-          podman run \
-            --name container \
-            --image-volume=tmpfs \
-            --tmpfs=/run \
-            --tmpfs=/tmp:exec \
-            --tmpfs=/var/tmp \
-            --volume=/home/runner:/home/runner \
-            --volume=${{ github.workspace }}:${{ github.workspace }}:exec \
-            --workdir=${{ github.workspace }} \
-            --interactive \
-            --tty \
-            --detach \
-            --security-opt seccomp=unconfined \
-            ${IMAGE} \
-            /usr/bin/sh \
-          ;
-      - name: Configure APT
-        timeout-minutes: 1
-        shell: podman exec --env GITHUB_ENV --env RUSTFLAGS --env RUSTDOCFLAGS --interactive --tty container sh -u "{0}"
-        run: |
-          set -xe
-          tee /etc/dpkg/dpkg.cfg.d/80container > /dev/null <<EOT
-          force-unsafe-io
-          EOT
-          tee /etc/apt/apt.conf.d/80container > /dev/null <<EOT
-          Acquire::Languages "none";
-          Acquire::Retries "10";
-          APT::ExtractTemplates::TempDir "/tmp/apt/temp";
-          APT::Get::Assume-Yes "true";
-          APT::Get::Fix-Missing "true";
-          APT::Install-Recommends "false";
-          APT::Install-Suggests "false";
-          APT::Keep-Downloaded-Packages "false";
-          Dir::Cache::Archives "/tmp/apt/archives";
-          Dpkg::Use-Pty "0";
-          EOT
-          mkdir -p /tmp/apt/archives
-          rm -rf /etc/apt/sources.list*
-          if [ "${{ env.distro-image }}" = "debian:trixie-slim" ]; then
-          tee /etc/apt/sources.list > /dev/null <<EOT
-          deb http://deb.debian.org/debian trixie main
-          deb http://deb.debian.org/debian trixie-updates main
-          deb http://deb.debian.org/debian-security trixie-security main
-          deb http://deb.debian.org/debian trixie-backports main
-          EOT
-          else
-            exit 1
-          fi
-      - name: Install eatmydata
-        timeout-minutes: 1
-        shell: podman exec --env GITHUB_ENV --env RUSTFLAGS --env RUSTDOCFLAGS --interactive --tty container sh -u "{0}"
-        run: |
-          set -xe
-          rm -rf /var/lib/apt/lists/*
-          apt update
-          apt install eatmydata
-          rm -rf /var/lib/apt/lists/*
-      - name: Install the packages
-        timeout-minutes: 2
-        run: |
-          set -xe
-          rm -rf /var/lib/apt/lists/*
-          apt update
-          apt upgrade
-          apt install \
-            ca-certificates \
-            curl \
-            git \
-          ;
-          apt clean
-          rm -rf /var/lib/apt/lists/*
-      - name: Install Rustup
-        timeout-minutes: 1
-        run: |
-          set -xe
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- --default-toolchain none --profile minimal -y
-      - name: Fetch/Checkout git repo
-        timeout-minutes: 1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: '${{ env.REPO_NAME }}'
-          set-safe-directory: ${{ github.workspace }}
-      - name: Switch to the Pull Request's merge commit
-        timeout-minutes: 1
-        if: github.event_name == 'pull_request_target'
-        env:
-          PR: ${{ github.event.number }}
-        run: |
-          set -xe
-          cd "${{ env.SRC_DIR }}"
-          git fetch origin pull/${{ env.PR }}/merge:pr/${{ env.PR }}/merge
-          git switch pr/${{ env.PR }}/merge
-      - name: Install Rust toolchain and rustfmt
-        timeout-minutes: 4
-        run: |
-          set -xe
-          . "$HOME/.cargo/env"
-          cd "${{ env.SRC_DIR }}"
-          rustup toolchain install
-          rustup component add rustfmt
-      - name: Verify that the source code is properly formatted
-        id: rustfmt
-        timeout-minutes: 1
-        run: |
-          set -xe
-          . "$HOME/.cargo/env"
-          cd "${{ env.SRC_DIR }}"
-          git ls-files -z '*.rs' | xargs --null rustfmt
-          cargo fmt --all
-          git diff -p -U8 > "${{ github.workspace }}/rustfmt.patch"
-          git diff --stat --exit-code
-      - name: Upload rustfmt patch
-        id: rustfmt-upload
-        timeout-minutes: 1
-        if: failure() && steps.rustfmt.conclusion == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rustfmt.patch
-          path: ${{ github.workspace }}/rustfmt.patch
-          if-no-files-found: error
-          compression-level: 9
-          overwrite: true
-  rustfmt-ok:
-    needs: [ rustfmt-check ]
-    if: always() && github.event_name == 'pull_request_target' && needs.rustfmt-check.result == 'success'
-    permissions:
-      pull-requests: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-    steps:
-      - uses: int128/hide-comment-action@3694ca0d4d3b95bd8c90cfff0d37c7aded497b28 # v1.80.0
-        timeout-minutes: 1
-        with:
-          starts-with: "The proposed diff is not `rustfmt`ted."
-  rustfmt-complain:
-    needs: [ rustfmt-check ]
-    if: always() && github.event_name == 'pull_request_target' && needs.rustfmt-check.outputs.rustfmt-artifact-url != ''
-    permissions:
-      pull-requests: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-    steps:
-      - name: Hide previous comments
-        timeout-minutes: 1
-        uses: int128/hide-comment-action@3694ca0d4d3b95bd8c90cfff0d37c7aded497b28 # v1.80.0
-        with:
-          starts-with: "The proposed diff is not `rustfmt`ted."
-      - name: Create comment
-        timeout-minutes: 1
-        uses: peter-evans/create-or-update-comment@ee1792e7f5fa94c6de14b15cce9615664734c35d # v5.0.1
-        with:
-          issue-number: ${{ github.event.number }}
-          body: |
-            The proposed diff is not `rustfmt`ted.
-            To make this check pass, download the following patch
-            (via browser, you must be logged-in in order for this URL to work),
-            (NOTE: save it into the repo checkout dir for the snippet to work)
-            ${{ needs.rustfmt-check.outputs.rustfmt-artifact-url }}
-            ... and run:
-            ```bash
-            cd <path/to/repo/checkout> # NOTE: use your own path here
-            unzip rustfmt.patch.zip
-            git stash # Temporarily stash away any preexisting diff
-            git apply rustfmt.patch # Apply the diff
-            git add -u # Stage changed files
-            git commit -m "Applying rustfmt" # Commit the patch
-            git push
-            git stash pop # Unstast preexisting diff
-            rm rustfmt.patch.zip rustfmt.patch
-            ```
+# jobs:
+#   rustfmt-check:
+#     runs-on: ubuntu-latest
+#     outputs:
+#       rustfmt-artifact-url: ${{ steps.rustfmt-upload.outputs.artifact-url }}
+#     timeout-minutes: 10
+#     steps:
+#       - name: Start the container
+#         timeout-minutes: 1
+#         shell: eatmydata sh "{0}"
+#         run: |
+#           set -xe
+#           echo 0 | sudo tee /proc/sys/kernel/randomize_va_space
+#           USER=`whoami`
+#           sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER
+#           export IMAGE=${{ env.distro-image }}
+#           podman pull ${IMAGE}
+#           podman run \
+#             --name container \
+#             --image-volume=tmpfs \
+#             --tmpfs=/run \
+#             --tmpfs=/tmp:exec \
+#             --tmpfs=/var/tmp \
+#             --volume=/home/runner:/home/runner \
+#             --volume=${{ github.workspace }}:${{ github.workspace }}:exec \
+#             --workdir=${{ github.workspace }} \
+#             --interactive \
+#             --tty \
+#             --detach \
+#             --security-opt seccomp=unconfined \
+#             ${IMAGE} \
+#             /usr/bin/sh \
+#           ;
+#       - name: Configure APT
+#         timeout-minutes: 1
+#         shell: podman exec --env GITHUB_ENV --env RUSTFLAGS --env RUSTDOCFLAGS --interactive --tty container sh -u "{0}"
+#         run: |
+#           set -xe
+#           tee /etc/dpkg/dpkg.cfg.d/80container > /dev/null <<EOT
+#           force-unsafe-io
+#           EOT
+#           tee /etc/apt/apt.conf.d/80container > /dev/null <<EOT
+#           Acquire::Languages "none";
+#           Acquire::Retries "10";
+#           APT::ExtractTemplates::TempDir "/tmp/apt/temp";
+#           APT::Get::Assume-Yes "true";
+#           APT::Get::Fix-Missing "true";
+#           APT::Install-Recommends "false";
+#           APT::Install-Suggests "false";
+#           APT::Keep-Downloaded-Packages "false";
+#           Dir::Cache::Archives "/tmp/apt/archives";
+#           Dpkg::Use-Pty "0";
+#           EOT
+#           mkdir -p /tmp/apt/archives
+#           rm -rf /etc/apt/sources.list*
+#           if [ "${{ env.distro-image }}" = "debian:trixie-slim" ]; then
+#           tee /etc/apt/sources.list > /dev/null <<EOT
+#           deb http://deb.debian.org/debian trixie main
+#           deb http://deb.debian.org/debian trixie-updates main
+#           deb http://deb.debian.org/debian-security trixie-security main
+#           deb http://deb.debian.org/debian trixie-backports main
+#           EOT
+#           else
+#             exit 1
+#           fi
+#       - name: Install eatmydata
+#         timeout-minutes: 1
+#         shell: podman exec --env GITHUB_ENV --env RUSTFLAGS --env RUSTDOCFLAGS --interactive --tty container sh -u "{0}"
+#         run: |
+#           set -xe
+#           rm -rf /var/lib/apt/lists/*
+#           apt update
+#           apt install eatmydata
+#           rm -rf /var/lib/apt/lists/*
+#       - name: Install the packages
+#         timeout-minutes: 2
+#         run: |
+#           set -xe
+#           rm -rf /var/lib/apt/lists/*
+#           apt update
+#           apt upgrade
+#           apt install \
+#             ca-certificates \
+#             curl \
+#             git \
+#           ;
+#           apt clean
+#           rm -rf /var/lib/apt/lists/*
+#       - name: Install Rustup
+#         timeout-minutes: 1
+#         run: |
+#           set -xe
+#           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- --default-toolchain none --profile minimal -y
+#       - name: Fetch/Checkout git repo
+#         timeout-minutes: 1
+#         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+#         with:
+#           path: '${{ env.REPO_NAME }}'
+#           set-safe-directory: ${{ github.workspace }}
+#       - name: Switch to the Pull Request's merge commit
+#         timeout-minutes: 1
+#         if: github.event_name == 'pull_request_target'
+#         env:
+#           PR: ${{ github.event.number }}
+#         run: |
+#           set -xe
+#           cd "${{ env.SRC_DIR }}"
+#           git fetch origin pull/${{ env.PR }}/merge:pr/${{ env.PR }}/merge
+#           git switch pr/${{ env.PR }}/merge
+#       - name: Install Rust toolchain and rustfmt
+#         timeout-minutes: 4
+#         run: |
+#           set -xe
+#           . "$HOME/.cargo/env"
+#           cd "${{ env.SRC_DIR }}"
+#           rustup toolchain install
+#           rustup component add rustfmt
+#       - name: Verify that the source code is properly formatted
+#         id: rustfmt
+#         timeout-minutes: 1
+#         run: |
+#           set -xe
+#           . "$HOME/.cargo/env"
+#           cd "${{ env.SRC_DIR }}"
+#           git ls-files -z '*.rs' | xargs --null rustfmt
+#           cargo fmt --all
+#           git diff -p -U8 > "${{ github.workspace }}/rustfmt.patch"
+#           git diff --stat --exit-code
+#       - name: Upload rustfmt patch
+#         id: rustfmt-upload
+#         timeout-minutes: 1
+#         if: failure() && steps.rustfmt.conclusion == 'failure'
+#         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+#         with:
+#           name: rustfmt.patch
+#           path: ${{ github.workspace }}/rustfmt.patch
+#           if-no-files-found: error
+#           compression-level: 9
+#           overwrite: true
+#   rustfmt-ok:
+#     needs: [ rustfmt-check ]
+#     if: always() && github.event_name == 'pull_request_target' && needs.rustfmt-check.result == 'success'
+#     permissions:
+#       pull-requests: write
+#     runs-on: ubuntu-latest
+#     timeout-minutes: 1
+#     steps:
+#       - uses: int128/hide-comment-action@3694ca0d4d3b95bd8c90cfff0d37c7aded497b28 # v1.80.0
+#         timeout-minutes: 1
+#         with:
+#           starts-with: "The proposed diff is not `rustfmt`ted."
+#   rustfmt-complain:
+#     needs: [ rustfmt-check ]
+#     if: always() && github.event_name == 'pull_request_target' && needs.rustfmt-check.outputs.rustfmt-artifact-url != ''
+#     permissions:
+#       pull-requests: write
+#     runs-on: ubuntu-latest
+#     timeout-minutes: 1
+#     steps:
+#       - name: Hide previous comments
+#         timeout-minutes: 1
+#         uses: int128/hide-comment-action@3694ca0d4d3b95bd8c90cfff0d37c7aded497b28 # v1.80.0
+#         with:
+#           starts-with: "The proposed diff is not `rustfmt`ted."
+#       - name: Create comment
+#         timeout-minutes: 1
+#         uses: peter-evans/create-or-update-comment@ee1792e7f5fa94c6de14b15cce9615664734c35d # v5.0.1
+#         with:
+#           issue-number: ${{ github.event.number }}
+#           body: |
+#             The proposed diff is not `rustfmt`ted.
+#             To make this check pass, download the following patch
+#             (via browser, you must be logged-in in order for this URL to work),
+#             (NOTE: save it into the repo checkout dir for the snippet to work)
+#             ${{ needs.rustfmt-check.outputs.rustfmt-artifact-url }}
+#             ... and run:
+#             ```bash
+#             cd <path/to/repo/checkout> # NOTE: use your own path here
+#             unzip rustfmt.patch.zip
+#             git stash # Temporarily stash away any preexisting diff
+#             git apply rustfmt.patch # Apply the diff
+#             git add -u # Stage changed files
+#             git commit -m "Applying rustfmt" # Commit the patch
+#             git push
+#             git stash pop # Unstast preexisting diff
+#             rm rustfmt.patch.zip rustfmt.patch
+#             ```

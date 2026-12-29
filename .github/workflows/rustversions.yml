@@ -1,0 +1,274 @@
+name: Update Rust versions
+
+on:
+  schedule:
+    # Every day at 06:17 UTC
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  REPO_NAME: "lints.rs"
+  SRC_DIR: "${{ github.workspace }}/lints.rs"
+  distro-image: "debian:trixie-slim"
+  distro-LLVM: 22
+  branch-name: rustversions
+
+defaults:
+  run:
+    shell: podman exec --env GITHUB_ENV --env RUSTFLAGS --env RUSTDOCFLAGS --interactive --tty container eatmydata sh -u "{0}"
+
+jobs:
+  rustversions-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: sh -u "{0}"
+    outputs:
+      update: ${{ steps.update-check.outputs.update }}
+    timeout-minutes: 10
+    steps:
+      - name: Fetch/Checkout our git repo
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: '${{ env.REPO_NAME }}'
+          fetch-depth: 1
+          sparse-checkout: |
+            rust-toolchain.toml
+          sparse-checkout-cone-mode: false
+          set-safe-directory: ${{ github.workspace }}
+      - name: Fetch/Checkout rust-clippy git repo
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 'rust-lang/rust-clippy'
+          path: 'rust-clippy'
+          fetch-depth: 1
+          sparse-checkout: |
+            rust-toolchain.toml
+          sparse-checkout-cone-mode: false
+          set-safe-directory: ${{ github.workspace }}
+      - name: Switch to PR branch if it exists
+        run: |
+          set -xe
+          cd "${{ env.SRC_DIR }}"
+          if git ls-remote --exit-code --heads origin "${{ env.branch-name }}" >/dev/null 2>&1; then
+            git fetch --depth=1 origin "${{ env.branch-name }}"
+            git checkout -B "${{ env.branch-name }}" "origin/${{ env.branch-name }}"
+          fi
+      - name: Check for updates
+        timeout-minutes: 10
+        id: update-check
+        run: |
+          set -xe
+          get_channel() {
+            grep '^[[:space:]]*channel[[:space:]]*=' "$1" | head -n1 | cut -d'"' -f2
+          }
+          OLD_CHANNEL=$(get_channel "${{ env.REPO_NAME }}/rust-toolchain.toml")
+          NEW_CHANNEL=$(get_channel "rust-clippy/rust-toolchain.toml")
+          if [ "${NEW_CHANNEL}" != "${OLD_CHANNEL}" ]; then
+            update=true
+          else
+            update=false
+          fi
+          echo "update=$update" >> "$GITHUB_OUTPUT"
+  rustversions-update:
+    needs: [ rustversions-check ]
+    outputs:
+      rustversions-patch-artifact-id: ${{ steps.rustversions-patch.outputs.artifact-id }}
+    if: needs.rustversions-check.outputs.update == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Start the container
+        timeout-minutes: 1
+        shell: eatmydata sh "{0}"
+        run: |
+          set -xe
+          echo 0 | sudo tee /proc/sys/kernel/randomize_va_space
+          USER=`whoami`
+          sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER
+          export IMAGE=${{ env.distro-image }}
+          podman pull ${IMAGE}
+          podman run \
+            --name container \
+            --image-volume=tmpfs \
+            --tmpfs=/run \
+            --tmpfs=/tmp:exec \
+            --tmpfs=/var/tmp \
+            --volume=/home/runner:/home/runner \
+            --volume=${{ github.workspace }}:${{ github.workspace }}:exec \
+            --workdir=${{ github.workspace }} \
+            --interactive \
+            --tty \
+            --detach \
+            --security-opt seccomp=unconfined \
+            ${IMAGE} \
+            /usr/bin/sh \
+          ;
+      - name: Configure APT
+        timeout-minutes: 1
+        shell: podman exec --env GITHUB_ENV --env RUSTFLAGS --env RUSTDOCFLAGS --interactive --tty container sh -u "{0}"
+        run: |
+          set -xe
+          tee /etc/dpkg/dpkg.cfg.d/80container > /dev/null <<EOT
+          force-unsafe-io
+          EOT
+          tee /etc/apt/apt.conf.d/80container > /dev/null <<EOT
+          Acquire::Languages "none";
+          Acquire::Retries "10";
+          APT::ExtractTemplates::TempDir "/tmp/apt/temp";
+          APT::Get::Assume-Yes "true";
+          APT::Get::Fix-Missing "true";
+          APT::Install-Recommends "false";
+          APT::Install-Suggests "false";
+          APT::Keep-Downloaded-Packages "false";
+          Dir::Cache::Archives "/tmp/apt/archives";
+          Dpkg::Use-Pty "0";
+          EOT
+          mkdir -p /tmp/apt/archives
+          rm -rf /etc/apt/sources.list*
+          if [ "${{ env.distro-image }}" = "debian:trixie-slim" ]; then
+          tee /etc/apt/sources.list > /dev/null <<EOT
+          deb http://deb.debian.org/debian trixie main
+          deb http://deb.debian.org/debian trixie-updates main
+          deb http://deb.debian.org/debian-security trixie-security main
+          deb http://deb.debian.org/debian trixie-backports main
+          EOT
+          else
+            exit 1
+          fi
+          dpkg-divert --add --rename --divert /usr/bin/cc.original /usr/bin/cc
+          dpkg-divert --add --rename --divert /usr/bin/cpp.original /usr/bin/cpp
+          dpkg-divert --add --rename --divert /usr/bin/gcc.original /usr/bin/gcc
+          dpkg-divert --add --rename --divert /usr/bin/c++.original /usr/bin/c++
+          dpkg-divert --add --rename --divert /usr/bin/g++.original /usr/bin/g++
+          dpkg-divert --add --rename --divert /usr/bin/ld.original /usr/bin/ld
+          ln -s /usr/bin/clang-${{ env.distro-LLVM }} /usr/local/bin/clang
+          ln -s /usr/bin/clang-cpp-${{ env.distro-LLVM }} /usr/local/bin/clang-cpp
+          ln -s /usr/bin/clang++-${{ env.distro-LLVM }} /usr/local/bin/clang++
+          ln -s /usr/bin/ld.lld-${{ env.distro-LLVM }} /usr/local/bin/ld.lld
+          ln -s /usr/bin/lld-link-${{ env.distro-LLVM }} /usr/local/bin/lld-link
+          ln -s /usr/local/bin/clang /usr/local/bin/cc
+          ln -s /usr/local/bin/clang /usr/local/bin/gcc
+          ln -s /usr/local/bin/clang-cpp /usr/local/bin/cpp
+          ln -s /usr/local/bin/clang++ /usr/local/bin/c++
+          ln -s /usr/local/bin/clang++ /usr/local/bin/g++
+          ln -s /usr/local/bin/ld.lld /usr/local/bin/ld
+      - name: Install eatmydata
+        timeout-minutes: 1
+        shell: podman exec --env GITHUB_ENV --env RUSTFLAGS --env RUSTDOCFLAGS --interactive --tty container sh -u "{0}"
+        run: |
+          set -xe
+          rm -rf /var/lib/apt/lists/*
+          apt update
+          apt install eatmydata
+          rm -rf /var/lib/apt/lists/*
+      - name: Install the packages
+        timeout-minutes: 2
+        run: |
+          set -xe
+          rm -rf /var/lib/apt/lists/*
+          apt update
+          apt upgrade
+          apt install \
+            ca-certificates \
+            clang-${{ env.distro-LLVM }} \
+            curl \
+            git \
+            lld-${{ env.distro-LLVM }} \
+          ;
+          apt clean
+          rm -rf /var/lib/apt/lists/*
+      - name: Install Rustup
+        timeout-minutes: 1
+        run: |
+          set -xe
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- --default-toolchain none --profile minimal -y
+      - name: Install rust tools
+        timeout-minutes: 3
+        run: |
+          set -xe
+          . "$HOME/.cargo/env"
+          rustup default stable
+          cargo install \
+            cargo-dylint \
+            dylint-link \
+          ;
+      - name: Fetch/Checkout git repo
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: '${{ env.REPO_NAME }}'
+          fetch-depth: 1
+          set-safe-directory: ${{ github.workspace }}
+      - name: Update Rust versions
+        timeout-minutes: 10
+        run: |
+          set -xe
+          . "$HOME/.cargo/env"
+          cd "${{ env.SRC_DIR }}"
+          cargo dylint upgrade
+          cargo update
+          git diff -p -U999999 > "${{ github.workspace }}/rustversions.patch"
+      - name: Upload rustversions patch
+        id: rustversions-patch
+        timeout-minutes: 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rustversions.patch
+          path: ${{ github.workspace }}/rustversions.patch
+          if-no-files-found: error
+          compression-level: 9
+          overwrite: true
+  rustversions-pr:
+    needs: [ rustversions-update ]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: sh -u "{0}"
+    timeout-minutes: 1
+    steps:
+      - name: Download rustversions patch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 1
+        with:
+          artifact-ids: ${{ needs.rustversions-update.outputs.rustversions-patch-artifact-id }}
+      - name: Fetch/Checkout git repo
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: '${{ env.REPO_NAME }}'
+          fetch-depth: 1
+          set-safe-directory: ${{ github.workspace }}
+      - name: Apply the patch
+        timeout-minutes: 1
+        run: |
+          set -xe
+          cd "${{ env.SRC_DIR }}"
+          git apply "${{ github.workspace }}/rustversions.patch"
+      - name: Create GitHub App Token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        timeout-minutes: 1
+        id: app-token
+        with:
+          client-id: ${{ secrets.RUSTVERSIONS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RUSTVERSIONS_APP_PRIVATE_KEY }}
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
+        timeout-minutes: 1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          path: '${{ env.REPO_NAME }}'
+          branch: ${{ env.branch-name }}
+          commit-message: "Update rust versions"
+          title: "Update rust versions"
+          body: |
+            Automated update generated by GitHub Actions.
+          delete-branch: true
